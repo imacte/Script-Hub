@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "upstream": "Script-Hub-Org/Script-Hub",
-  "base_commit": "2c609e3a439e144967c901d00b8de8110eb4caf3",
+  "base_commit": "6c366dc7d9a2896abc0dc011a99b0aca55afb821",
   "role": "module-converter",
   "releases": [],
   "managed_paths": [
