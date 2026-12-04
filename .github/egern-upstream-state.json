@@ -2,7 +2,7 @@
   "schema_version": 1,
   "upstream": "Script-Hub-Org/Script-Hub",
   "branch": "main",
-  "upstream_commit": "863858b49220edddd6a4a445298ea846b50e8670",
+  "upstream_commit": "1bc235b31346d553081c3d49457cfeaa5a9e2818",
   "mode": "merge-upstream",
-  "checked_at": "2026-11-20T20:42:18.048Z"
+  "checked_at": "2026-12-04T08:08:29.076Z"
 }
