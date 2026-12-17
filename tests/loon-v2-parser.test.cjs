@@ -312,6 +312,54 @@ test('Stash encodes object defaults without changing literal string arguments', 
   assert.doesNotMatch(JSON.stringify(notifications), /不支持以下内容/)
 })
 
+test('legacy Loon object arguments become editable Stash parameters and JSON script arguments', async () => {
+  const source = [
+    '#!name=Legacy object arguments',
+    '[Argument]',
+    'removeTabMall = switch, true, tag = Remove mall tab, desc = Hide the mall tab',
+    'removeTabService = switch, false, tag = Remove service tab, desc = Hide the service tab',
+    '[Script]',
+    'http-response ^https:\\/\\/example\\.com\\/config script-path=https://example.com/filter.js, requires-body=true, argument={removeTabMall,removeTabService}',
+  ].join('\n')
+
+  const { body, notifications } = await convert(source, 'stash-stoverride')
+  assert.match(body, /arguments-version: 1/)
+  assert.match(body, /arguments:\n  removeTabMall:\n    type: switch\n    title: 'Remove mall tab'\n    description: 'Hide the mall tab'\n    default: true/)
+  assert.match(body, /removeTabService:\n    type: switch\n    title: 'Remove service tab'\n    description: 'Hide the service tab'\n    default: false/)
+  assert.match(body, /argument: \|-\n        \{"removeTabMall":\$\{args\.removeTabMall\|json\},"removeTabService":\$\{args\.removeTabService\|json\}\}/)
+  assert.doesNotMatch(body, /\{removeTabMall,removeTabService\}/)
+  assert.doesNotMatch(JSON.stringify(notifications), /不支持以下内容/)
+})
+
+test('Stash converts referenced Loon input and select parameters with typed defaults', async () => {
+  const source = [
+    '[Argument]',
+    'region = select, CN, CN, US, tag = Region, desc = Choose a region',
+    'keyword = input, "hello world", tag = Search keyword',
+    '[Script]',
+    'http-request ^https:\\/\\/example\\.com\\/search script-path=https://example.com/search.js, argument={region,keyword}',
+  ].join('\n')
+  const { body } = await convert(source, 'stash-stoverride')
+
+  assert.match(body, /region:\n    type: select\n    title: 'Region'\n    description: 'Choose a region'\n    default: 'CN'\n    options:\n      - value: 'CN'\n      - value: 'US'/)
+  assert.match(body, /keyword:\n    type: input\n    title: 'Search keyword'\n    default: 'hello world'/)
+  assert.match(body, /argument: \|-\n        \{"region":\$\{args\.region\|json\},"keyword":\$\{args\.keyword\|json\}\}/)
+})
+
+test('legacy Loon object arguments use named module placeholders in Shadowrocket', async () => {
+  const source = [
+    '[Argument]',
+    'removeTabMall = switch, true, tag = Remove mall tab',
+    'removeTabService = switch, false, tag = Remove service tab',
+    '[Script]',
+    'http-response ^https:\\/\\/example\\.com\\/config script-path=https://example.com/filter.js, requires-body=true, argument={removeTabMall,removeTabService}',
+  ].join('\n')
+
+  const { body } = await convert(source, 'shadowrocket-module')
+  assert.match(body, /argument="removeTabMall=\{\{\{removeTabMall\}\}\}&removeTabService=\{\{\{removeTabService\}\}\}"/)
+  assert.doesNotMatch(body, /argument="?\{removeTabMall,removeTabService\}/)
+})
+
 test('real HTTPDNS source preserves all four top-level USER-AGENT and logical rules', async () => {
   const source = fs.readFileSync(path.join(__dirname, 'fixtures', 'block_httpdns.lpx'), 'utf8')
   const { body, notifications } = await convert(source, 'stash-stoverride')
@@ -1010,6 +1058,28 @@ test('Loon argument options are preserved in Surge arguments-desc', async () => 
   assert.match(body, /#!arguments=blockUpload:false,captionLang:zh-Hans/)
   assert.match(body, /blockUpload: 隐藏上传按钮\\n用于隐藏YouTube底栏的上传按钮\\n可选值: false, true/)
   assert.match(body, /captionLang: 字幕语言\\n字幕语言\\n可选值: zh-Hans, zh-Hant/)
+})
+
+test('Loon legacy object arguments serialize as named Surge module parameters', async () => {
+  const source = [
+    '#!name=legacy object arguments',
+    '[Argument]',
+    'removeA = switch, true, tag=Remove A',
+    'removeB = switch, false, tag=Remove B',
+    'removeC = switch, true, tag=Remove C',
+    '[Script]',
+    'http-response ^https?://example[.]com/multi script-path=https://example.com/script.js, requires-body=true, timeout=10, tag=multi, argument={removeA,removeB}',
+    'http-response ^https?://example[.]com/single script-path=https://example.com/script.js, requires-body=true, timeout=10, tag=single, argument={removeC}',
+    'http-response ^https?://example[.]com/plain script-path=https://example.com/script.js, tag=plain, argument="mode=manual"',
+  ].join('\n')
+
+  for (const [label, runtimeParser] of [['Beta', parser], ['stable', stableParser]]) {
+    const { body } = await convert(source, 'surge-module', {}, 'loon-plugin', {}, { parser: runtimeParser })
+    assert.match(body, /#!arguments=removeA:true,removeB:false,removeC:true/, `${label} keeps declared module defaults`)
+    assert.ok(body.includes('argument="removeA={{{removeA}}}&removeB={{{removeB}}}"'), `${label} names every multi-key parameter`)
+    assert.ok(body.includes('argument="removeC={{{removeC}}}"'), `${label} names a single parameter`)
+    assert.ok(body.includes('argument="mode=manual"'), `${label} preserves ordinary string arguments`)
+  }
 })
 
 test('Beta does not double-wrap declared Surge template arguments', async () => {
