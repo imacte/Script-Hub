@@ -262,6 +262,7 @@ let realBox = [] //real-ip
 let useLocalHostItemForProxy = null // Surge General: use-local-host-item-for-proxy
 let hndelBox = [] //正则剔除的主机名
 let sgArg = [] //surge模块参数
+let stashArgumentKeys = new Set() //Stash 脚本参数声明
 let loonSgArg = [] //转换为 Loon 时实际需要保留的参数
 let surgeRuleToggleArgs = new Map() //Surge 用行首 # 注释控制脚本启停的参数
 let argumentKeyRenameMap = new Map() //Surge 模板参数名 -> 脚本实际读取的 $argument key
@@ -1939,6 +1940,19 @@ if (binaryInfo != null && binaryInfo.length > 0) {
         .replace(/t;amp;/g, '&')
         .replace(/t;add;/g, '+')
 
+      const legacyLoonObjectKeys = getLoonObjectArgumentKeys(jsarg)
+      const stashObjectKeys = legacyLoonObjectKeys.filter(key => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key))
+      if (isStashiOS && legacyLoonObjectKeys.length > 0) {
+        if (stashObjectKeys.length !== legacyLoonObjectKeys.length) {
+          targetCompatibilityWarnings.push(
+            `Stash 参数名必须以字母开头且只包含字母、数字和下划线（最多 64 位）；未转换脚本参数：${legacyLoonObjectKeys.join(', ')}`
+          )
+        } else {
+          stashObjectKeys.forEach(key => stashArgumentKeys.add(key))
+          jsarg = `{${stashObjectKeys.map(key => `${JSON.stringify(key)}:\${args.${key}|json}`).join(',')}}`
+        }
+      }
+
       if (jsBox[i].loonV2ObjectArgument) {
         const pairs = parseSurgeTemplateArgumentPairs(jsarg)
         if (pairs.length > 0) {
@@ -2154,7 +2168,11 @@ ${script}
 
       providers = (providers[0] || '') && `script-providers:\n${providers.join('\n')}`
 
+      const stashArgumentDefinitions = formatStashArgumentDefinitions([...stashArgumentKeys])
+
       body = `${modInfo}
+
+${stashArgumentDefinitions}
 
 ${rules}
 
@@ -3683,6 +3701,64 @@ function isLoonArgumentList(str) {
   return /^\s*\[(?:\s*\{[^{}]+\}\s*,?)+\]\s*$/.test(stripWrapQuote(str))
 }
 
+function getLoonObjectArgumentKeys(str) {
+  const value = stripWrapQuote(str).trim()
+  const matched = value.match(/^\{\s*([^{}]+)\s*\}$/)
+  if (!matched) return []
+
+  const keys = splitTopLevel(matched[1], ',').map(item => item.trim())
+  const declaredKeys = new Set(sgArg.filter(item => item.noteK !== '#').map(item => item.key))
+  if (
+    keys.length === 0 ||
+    keys.some(key => !key || !declaredKeys.has(key)) ||
+    new Set(keys).size !== keys.length
+  ) {
+    return []
+  }
+  return keys
+}
+
+function quoteStashYamlString(value) {
+  return `'${`${value ?? ''}`.replace(/'/g, "''")}'`
+}
+
+function formatStashArgumentDefinitions(keys) {
+  const definitions = []
+  for (const key of keys) {
+    const item = sgArg.find(argument => argument.key === key && argument.noteK !== '#')
+    if (!item) continue
+    const { tag, desc } = parseArgumentTagFields(item.tag)
+    const title = tag && tag !== key ? stripWrapQuote(tag) : key
+    const description = desc && desc !== key ? stripWrapQuote(desc) : ''
+    const type = `${item.type ?? ''}`.toLowerCase()
+    const stashType = ['switch', 'select'].includes(type) ? type : 'input'
+    const lines = [
+      `  ${key}:`,
+      `    type: ${stashType}`,
+      `    title: ${quoteStashYamlString(title)}`,
+    ]
+    if (description) lines.push(`    description: ${quoteStashYamlString(description)}`)
+
+    if (type === 'switch') {
+      lines.push(`    default: ${getSwitchDefault(item.value)}`)
+    } else if (type === 'select') {
+      const options = [...new Set(getArgumentOptions(item))]
+      const defaultValue = stripWrapQuote(splitTopLevel(`${item.value ?? ''}`, ',')[0] ?? '')
+      if (options.length === 0 || !options.includes(defaultValue)) {
+        targetCompatibilityWarnings.push(`Stash 下拉参数 ${key} 的默认值不在选项中，未生成该参数声明。`)
+        continue
+      }
+      lines.push(`    default: ${quoteStashYamlString(defaultValue)}`, '    options:')
+      for (const option of options) lines.push(`      - value: ${quoteStashYamlString(option)}`)
+    } else {
+      const defaultValue = stripWrapQuote(splitTopLevel(`${item.value ?? ''}`, ',')[0] ?? '')
+      if (defaultValue !== '') lines.push(`    default: ${quoteStashYamlString(defaultValue)}`)
+    }
+    definitions.push(lines.join('\n'))
+  }
+  return definitions.length > 0 ? `arguments-version: 1\narguments:\n${definitions.join('\n')}` : ''
+}
+
 function isLoonArgumentContainer(str) {
   return /^\s*\[[\s\S]*\]\s*$/.test(stripWrapQuote(str))
 }
@@ -3829,6 +3905,11 @@ function getSurgeTemplateArgumentListKeys(str) {
 
 function normalizeScriptArgument(jsarg, targetApp) {
   if (!jsarg) return jsarg
+  const loonObjectKeys = getLoonObjectArgumentKeys(jsarg)
+  if ((targetApp == 'surge-module' || targetApp == 'shadowrocket-module') && loonObjectKeys.length > 0) {
+    const queryArgument = loonObjectKeys.map(key => `${key}={${key}}`).join('&')
+    return JSON.stringify(queryArgument)
+  }
   const loonKeys = getLoonArgumentKeys(jsarg)
   if ((targetApp == 'surge-module' || targetApp == 'shadowrocket-module') && loonKeys.length > 0) {
     // 输出阶段会统一将已声明参数提升为 {{{name}}}；这里保留单层模板，
